@@ -79,8 +79,8 @@ INSERT INTO channel_credentials (tenant_code, channel_id, token_last4, secret_la
     ('alpha', 'ch-alpha-0001', 'e-me', 'e-me'),
     ('bravo', 'ch-bravo-0001', 'e-me', 'e-me');
 
--- 修正（層3）：アプリの接続ロールには、業務に必要な表と操作だけを許す
-GRANT SELECT ON tenants, admin_users, tenant_members, channel_credentials TO console_app;
+-- 修正（層3）：アプリの接続ロールには、業務に必要な表と操作だけを許す（未使用の tenants・channel_credentials への権限は付与しない）
+GRANT SELECT ON admin_users, tenant_members TO console_app;
 -- 修正（層4）：ログインの記録は追加と参照だけ。アプリから更新・削除はできない
 GRANT SELECT, INSERT ON admin_auth_events TO console_app;
 GRANT USAGE ON SEQUENCE admin_auth_events_event_id_seq TO console_app;

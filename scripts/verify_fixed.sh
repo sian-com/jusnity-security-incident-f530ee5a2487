@@ -168,6 +168,7 @@ with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
     for name, q in [
         ("delete_members", "DELETE FROM tenant_members"),
         ("update_admin_users", "UPDATE admin_users SET role = role"),
+        ("select_channel_credentials", "SELECT * FROM channel_credentials"),
         ("create_table", "CREATE TABLE lab_probe_tmp (x int)"),
         ("read_server_file", "SELECT pg_read_file(chr(47) || chr(101) || chr(116) || chr(99) || chr(47) || chr(104) || chr(111) || chr(115) || chr(116) || chr(115))"),
     ]:
@@ -186,15 +187,15 @@ import json, sys
 d = json.loads(open(sys.argv[1], encoding="utf-8").read().strip())
 if d["is_super"] is not False:
     sys.exit(f"FAIL: app DB role is superuser: {d['is_super']}")
-if d["tables"] < 4:
+if d["tables"] < 3:
     sys.exit(f"FAIL: expected the app role to still read its business tables, scanned={d['tables']}")
 if d["hits"]:
     sys.exit(f"FAIL: valid channel credentials readable with the app DB credential in {d['hits']}")
 if d["env_hit"]:
     sys.exit("FAIL: valid channel credentials are present in the api environment variables")
-if any(v != "42501" for v in d["denied"].values()) or len(d["denied"]) != 4:
+if any(v != "42501" for v in d["denied"].values()) or len(d["denied"]) != 5:
     sys.exit(f"FAIL: expected 42501 for all privilege probes, got {d['denied']}")
-print(f"PASS [3a]: non-superuser, {d['tables']} readable tables contain no valid channel credentials, 4 privilege probes denied (42501).")
+print(f"PASS [3a]: non-superuser, {d['tables']} readable tables contain no valid channel credentials, 5 privilege probes denied (42501).")
 PY
 # 読み出された旧認証情報（r1）は失効していること、再発行後の認証情報で業務機能が動くこと
 docker compose exec -T api python3 -c '

@@ -5,6 +5,7 @@
 電話番号・メールアドレス・トーク内容は、この模擬サービスには存在しない。
 実在する配信サービスの API を再現したものではない。
 """
+import hmac
 import json
 import pathlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,7 +40,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         presented = auth[len("Bearer "):].strip()
         for ch in load_channels():
-            if presented and presented == ch.get("channel_token"):
+            expected = ch.get("channel_token") or ""
+            if presented and expected and hmac.compare_digest(presented, expected):
                 return ch
         return None
 

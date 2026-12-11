@@ -109,21 +109,32 @@ def record_auth_event(conn, username: str, tenant_code: Optional[str], result: s
 
 
 def is_locked(conn, username: str) -> bool:
-    # 修正（層4）：最後の成功より後、直近 LOCK_MINUTES 分の失敗が LOCK_THRESHOLD 回以上ならロック中
+    # 修正（層4）：最後の成功より後に LOCK_MINUTES 分以内で連続 LOCK_THRESHOLD 回失敗していたら、
+    # 最後の失敗から LOCK_MINUTES 分間ロックする
     row = conn.execute(
         """
-        SELECT count(*) AS n
-          FROM admin_auth_events
-         WHERE username = %s
-           AND result = 'failure'
-           AND created_at > now() - make_interval(mins => %s)
-           AND created_at > coalesce(
-                 (SELECT max(created_at) FROM admin_auth_events WHERE username = %s AND result = 'success'),
-                 '-infinity'::timestamptz)
+        WITH recent_failures AS (
+            SELECT created_at
+              FROM admin_auth_events
+             WHERE username = %s
+               AND result = 'failure'
+               AND created_at > coalesce(
+                     (SELECT max(created_at) FROM admin_auth_events WHERE username = %s AND result = 'success'),
+                     '-infinity'::timestamptz)
+             ORDER BY created_at DESC
+             LIMIT %s
+        )
+        SELECT coalesce(
+            count(*) >= %s
+            AND max(created_at) > now() - make_interval(mins => %s)
+            AND max(created_at) - min(created_at) <= make_interval(mins => %s),
+            false
+        ) AS locked
+          FROM recent_failures
         """,
-        (username[:64], LOCK_MINUTES, username[:64]),
+        (username[:64], username[:64], LOCK_THRESHOLD, LOCK_THRESHOLD, LOCK_MINUTES, LOCK_MINUTES),
     ).fetchone()
-    return row["n"] >= LOCK_THRESHOLD
+    return bool(row["locked"])
 
 
 @app.get("/ready")
@@ -149,6 +160,8 @@ def index():
 def login(body: LoginIn):
     username = body.username[:64]
     with get_conn() as conn:
+        # 修正（層4）：同一アカウントへの並列ログイン試行によるロック判定の競合（TOCTOU）を防ぐ
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (username,))
         if is_locked(conn, username):
             record_auth_event(conn, username, None, "blocked", "account_locked")
             raise HTTPException(status_code=423, detail="account_locked")
