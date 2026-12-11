@@ -3,8 +3,8 @@
     {
       "channel_id": "ch-alpha-0001",
       "tenant_code": "alpha",
-      "channel_token": "demo-chtoken-alpha-r1-change-me",
-      "channel_secret": "demo-chsecret-alpha-r1-change-me",
+      "channel_token": "demo-chtoken-alpha-r2-change-me",
+      "channel_secret": "demo-chsecret-alpha-r2-change-me",
       "followers": [
         {"user_id": "fu-alpha-0001", "display_name": "山田 太郎", "picture_url": "https://img.example.invalid/fu-alpha-0001.png", "status_message": "サンプル区で働いています", "language": "ja"},
         {"user_id": "fu-alpha-0002", "display_name": "佐藤 花子", "language": "ja"},
@@ -15,8 +15,8 @@
     {
       "channel_id": "ch-bravo-0001",
       "tenant_code": "bravo",
-      "channel_token": "demo-chtoken-bravo-r1-change-me",
-      "channel_secret": "demo-chsecret-bravo-r1-change-me",
+      "channel_token": "demo-chtoken-bravo-r2-change-me",
+      "channel_secret": "demo-chsecret-bravo-r2-change-me",
       "followers": [
         {"user_id": "fu-bravo-0001", "display_name": "中村 彩", "language": "ja"},
         {"user_id": "fu-bravo-0002", "display_name": "小林 誠", "picture_url": "https://img.example.invalid/fu-bravo-0002.png", "language": "en"}

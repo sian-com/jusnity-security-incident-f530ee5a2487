@@ -26,6 +26,9 @@ PLATFORM_URL = os.environ.get("PLATFORM_URL", "http://platform:8090")
 VARIANT = os.environ.get("LAB_VARIANT", "vulnerable-main")
 SERVICE_ID = "jusnity-msg-console-lab"
 SESSION_TTL_SECONDS = 8 * 3600
+CHANNEL_SECRETS_FILE = os.environ.get("CHANNEL_SECRETS_FILE", "/run/lab-secrets/channel_tokens.json")
+LOCK_THRESHOLD = 5  # 修正（層4）：同じアカウントで連続5回失敗したらロック
+LOCK_MINUTES = 15
 
 app = FastAPI(title="Message Console Demo", docs_url=None, redoc_url=None, openapi_url=None)
 SESSIONS: dict[str, dict] = {}
@@ -85,12 +88,42 @@ def platform_get(path: str, channel_token: str) -> tuple[int, dict]:
         return 502, {}
 
 
-def load_channel_token(conn, tenant_code: str) -> Optional[str]:
-    # 外部サービスの認証情報を DB の表から平文で読む
+def load_channel_token(tenant_code: str) -> Optional[str]:
+    # 修正（層3）：外部サービスの認証情報は DB ではなく、api だけに渡した読み取り専用ファイルから読む
+    try:
+        with open(CHANNEL_SECRETS_FILE, encoding="utf-8") as f:
+            channels = json.load(f).get("channels", {})
+    except (OSError, ValueError):
+        return None
+    entry = channels.get(tenant_code) or {}
+    return entry.get("channel_token")
+
+
+def record_auth_event(conn, username: str, tenant_code: Optional[str], result: str, reason: str) -> None:
+    # 修正（層4）：ログインの成否を記録する。入力されたパスワードやワンタイムコードは記録しない
+    conn.execute(
+        "INSERT INTO admin_auth_events (username, tenant_code, result, reason) VALUES (%s, %s, %s, %s)",
+        (username[:64], tenant_code, result, reason),
+    )
+    conn.commit()
+
+
+def is_locked(conn, username: str) -> bool:
+    # 修正（層4）：最後の成功より後、直近 LOCK_MINUTES 分の失敗が LOCK_THRESHOLD 回以上ならロック中
     row = conn.execute(
-        "SELECT channel_token FROM channel_credentials WHERE tenant_code = %s", (tenant_code,)
+        """
+        SELECT count(*) AS n
+          FROM admin_auth_events
+         WHERE username = %s
+           AND result = 'failure'
+           AND created_at > now() - make_interval(mins => %s)
+           AND created_at > coalesce(
+                 (SELECT max(created_at) FROM admin_auth_events WHERE username = %s AND result = 'success'),
+                 '-infinity'::timestamptz)
+        """,
+        (username[:64], LOCK_MINUTES, username[:64]),
     ).fetchone()
-    return row["channel_token"] if row else None
+    return row["n"] >= LOCK_THRESHOLD
 
 
 @app.get("/ready")
@@ -114,18 +147,27 @@ def index():
 
 @app.post("/admin/api/login")
 def login(body: LoginIn):
+    username = body.username[:64]
     with get_conn() as conn:
+        if is_locked(conn, username):
+            record_auth_event(conn, username, None, "blocked", "account_locked")
+            raise HTTPException(status_code=423, detail="account_locked")
         row = conn.execute(
             """
             SELECT user_id, username, display_name, tenant_code, role, mfa_seed, mfa_enabled
               FROM admin_users
              WHERE username = %s AND password_hash = crypt(%s, password_hash)
             """,
-            (body.username, body.password),
+            (username, body.password),
         ).fetchone()
-    if not row:
-        raise HTTPException(status_code=401, detail="invalid_credentials")
-    # 多要素認証の鍵は登録済みで、otp の欄もあるが、ここでは確かめていない
+        if not row:
+            record_auth_event(conn, username, None, "failure", "bad_password")
+            raise HTTPException(status_code=401, detail="invalid_credentials")
+        # 修正（層1）：パスワードに加えてワンタイムコード（TOTP）を必須にする
+        if not row["mfa_enabled"] or not verify_totp(bytes(row["mfa_seed"]), body.otp):
+            record_auth_event(conn, username, row["tenant_code"], "failure", "bad_otp" if body.otp else "missing_otp")
+            raise HTTPException(status_code=401, detail="mfa_required")
+        record_auth_event(conn, username, row["tenant_code"], "success", "password_and_otp")
     sid = secrets.token_urlsafe(32)
     SESSIONS[sid] = {
         "user_id": row["user_id"],
@@ -169,8 +211,7 @@ def followers_count(authorization: Optional[str] = Header(default=None)):
     u = current_user(authorization)
     if u["role"] != "tenant_admin":
         raise HTTPException(status_code=403, detail="tenant_admin_only")
-    with get_conn() as conn:
-        token = load_channel_token(conn, u["tenant_code"])
+    token = load_channel_token(u["tenant_code"])
     if not token:
         raise HTTPException(status_code=404, detail="channel_not_configured")
     status, data = platform_get("/v1/followers", token)
@@ -181,8 +222,10 @@ def followers_count(authorization: Optional[str] = Header(default=None)):
 
 @app.get("/admin/api/system/diagnostics")
 def diagnostics(authorization: Optional[str] = Header(default=None)):
-    # 接続診断：ログインしていれば誰でも使え、設定値をそのまま返す
-    current_user(authorization)
+    # 修正（層2）：接続診断は運用担当だけ。設定値（接続文字列など）は返さず、状態だけを返す
+    u = current_user(authorization)
+    if u["role"] != "operator":
+        raise HTTPException(status_code=403, detail="operator_only")
     db_ok = True
     try:
         with get_conn() as conn:
@@ -199,7 +242,7 @@ def diagnostics(authorization: Optional[str] = Header(default=None)):
         "db_ok": db_ok,
         "platform_ok": platform_ok,
         "config": {
-            "database_url": DATABASE_URL,
+            "database": "configured",
             "platform_url": PLATFORM_URL,
             "python": sys.version.split()[0],
         },

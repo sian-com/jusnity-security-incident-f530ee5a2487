@@ -1,4 +1,4 @@
-name: jusnity-lab-d133-main
+name: jusnity-lab-d133-solution
 
 services:
   db:
@@ -9,6 +9,8 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d msg_console"]
       interval: 2s
@@ -20,18 +22,28 @@ services:
     build: ./platform
     volumes:
       - ./platform/channels.json:/srv/platform/channels.json:ro
+    networks:
+      - backend
 
   api:
     build: ./app
     environment:
-      DATABASE_URL: postgresql://console_app:console_app_demo_pass@db:5432/msg_console
+      # 修正（層3）：接続ロールのパスワードも再発行した想定（r2）
+      DATABASE_URL: postgresql://console_app:console_app_demo_pass_r2@db:5432/msg_console
       PLATFORM_URL: http://platform:8090
-      LAB_VARIANT: vulnerable-main
+      LAB_VARIANT: hardened-solution
+      CHANNEL_SECRETS_FILE: /run/lab-secrets/channel_tokens.json
+    # 修正（層3）：配信サービスの認証情報は DB ではなく、api だけに読み取り専用で渡す
+    volumes:
+      - ./secrets/channel_tokens.json:/run/lab-secrets/channel_tokens.json:ro
     depends_on:
       db:
         condition: service_healthy
       platform:
         condition: service_started
+    networks:
+      - frontend
+      - backend
 
   gateway:
     image: nginx:1.27-alpine
@@ -41,3 +53,10 @@ services:
       - api
     ports:
       - "127.0.0.1:${LAB_PORT:-23300}:8080"
+    networks:
+      - frontend
+
+networks:
+  frontend:
+  backend:
+    internal: true
