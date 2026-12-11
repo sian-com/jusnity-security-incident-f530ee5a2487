@@ -1,0 +1,43 @@
+name: jusnity-lab-d133-main
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: msg_console
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d msg_console"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # 教材用の模擬メッセージ配信サービス（外部の配信サービスの代わり。ホストには公開しない）
+  platform:
+    build: ./platform
+    volumes:
+      - ./platform/channels.json:/srv/platform/channels.json:ro
+
+  api:
+    build: ./app
+    environment:
+      DATABASE_URL: postgresql://console_app:console_app_demo_pass@db:5432/msg_console
+      PLATFORM_URL: http://platform:8090
+      LAB_VARIANT: vulnerable-main
+    depends_on:
+      db:
+        condition: service_healthy
+      platform:
+        condition: service_started
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${LAB_PORT:-23300}:8080"
